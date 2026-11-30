@@ -130,31 +130,11 @@ func (requestor *PresentationRequestor) GetRequestObjectAndSetObjectFetched(ctx 
 			return nil, errors.New("missing signer snapshot in authorization state")
 		}
 
-		clientUrl, err := url.Parse(row.ProfileOrigin + common.VerifierRequestObjectPath + "/" + url.PathEscape(id))
+		authRequest, pb, err := requestObjectClaims(row, id, time.Now())
 		if err != nil {
 			return nil, err
-		}
-
-		authRequest := presentation.AuthorizationRequest{
-			ClientID:       row.ClientId,
-			ResponseURI:    clientUrl.String(),
-			ResponseType:   "vp_token",
-			Nonce:          row.Nonce,
-			State:          id,
-			ResponseMode:   "direct_post",
-			DCQLQuery:      &row.DCQLQuery,
-			ClientMetadata: requestObjectClientMetadata(row.DCQLQuery),
-			Expiration:     time.Now().Add(15 * time.Minute).Unix(),
 		}
 		requestor.logger.Info("OID4VP authorization request prepared", "tenantId", tenantId, "groupId", state.GroupId, "requestId", state.RequestId, "responseMode", authRequest.ResponseMode, "responseType", authRequest.ResponseType)
-		if err := authRequest.Validate(); err != nil {
-			return nil, fmt.Errorf("invalid OID4VP authorization request: %w", err)
-		}
-
-		pb, err := requestObjectPayload(authRequest)
-		if err != nil {
-			return nil, err
-		}
 
 		req := createRequestObjectTokenRequest(row, pb)
 
@@ -431,6 +411,38 @@ func (requestor *PresentationRequestor) presentationResultReply(reply messaging.
 	return &e, nil
 }
 
+// requestObjectClaims returns the Authorization Request of the stored
+// authorization row, identified by its state, and the claims of the Request
+// Object that carries it, ready to be signed.
+func requestObjectClaims(row *model.VerificationEntry, state string, now time.Time) (presentation.AuthorizationRequest, []byte, error) {
+	clientUrl, err := url.Parse(row.ProfileOrigin + common.VerifierRequestObjectPath + "/" + url.PathEscape(state))
+	if err != nil {
+		return presentation.AuthorizationRequest{}, nil, err
+	}
+
+	authRequest := presentation.AuthorizationRequest{
+		ClientID:       row.ClientId,
+		ResponseURI:    clientUrl.String(),
+		ResponseType:   "vp_token",
+		Nonce:          row.Nonce,
+		State:          state,
+		ResponseMode:   "direct_post",
+		DCQLQuery:      &row.DCQLQuery,
+		ClientMetadata: requestObjectClientMetadata(row.DCQLQuery),
+		Expiration:     now.Add(15 * time.Minute).Unix(),
+	}
+	if err := authRequest.Validate(); err != nil {
+		return presentation.AuthorizationRequest{}, nil, fmt.Errorf("invalid OID4VP authorization request: %w", err)
+	}
+
+	pb, err := requestObjectPayload(authRequest)
+	if err != nil {
+		return presentation.AuthorizationRequest{}, nil, err
+	}
+
+	return authRequest, pb, nil
+}
+
 // staticDiscoveryAudience is the aud of a Request Object when the Verifier
 // does not know the Wallet that receives it (OpenID4VP 1.0, Section 5.8).
 const staticDiscoveryAudience = "https://self-issued.me/v2"
@@ -459,12 +471,16 @@ var formatRequirements = map[string]presentation.FormatMetadata{
 }
 
 // requestObjectClientMetadata returns the client_metadata of the Request
-// Object: vp_formats_supported for each format the DCQL query requests. With
-// the decentralized_identifier prefix, all Verifier metadata other than the
-// public key comes from client_metadata (OpenID4VP 1.0, Sections 5.1 and 5.9.3).
+// Object: vp_formats_supported for each format the DCQL query requests and the
+// verifier can verify (presentationVerifyFormat). With the
+// decentralized_identifier prefix, all Verifier metadata other than the public
+// key comes from client_metadata (OpenID4VP 1.0, Sections 5.1 and 5.9.3).
 func requestObjectClientMetadata(query presentation.DCQLQuery) *presentation.VerifierMetadata {
 	formats := make(map[string]presentation.FormatMetadata, len(query.Credentials))
 	for _, credential := range query.Credentials {
+		if _, err := presentationVerifyFormat(credential.Format); err != nil {
+			continue
+		}
 		format := string(credential.Format)
 		formats[format] = formatRequirements[format]
 	}

@@ -3,7 +3,9 @@ package verifier
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
+	"github.com/eclipse-xfsc/oid4-vci-credential-verification-service/internal/model"
 	"github.com/eclipse-xfsc/oid4-vci-vp-library/model/presentation"
 )
 
@@ -87,5 +89,81 @@ func TestRequestObjectPayloadUsesStaticDiscoveryAudience(t *testing.T) {
 		if claims[key] != want {
 			t.Fatalf("%s: got %v, want %s", key, claims[key], want)
 		}
+	}
+}
+
+func TestRequestObjectClientMetadataListsOnlyVerifiableFormats(t *testing.T) {
+	query := presentation.DCQLQuery{Credentials: []presentation.CredentialQuery{
+		{ID: "role", Format: "dc+sd-jwt"},
+		{ID: "jwt", Format: "jwt_vc_json"},
+	}}
+
+	metadata := requestObjectClientMetadata(query)
+	if metadata == nil {
+		t.Fatal("expected client_metadata")
+	}
+	if _, ok := metadata.VPFormatsSupported["jwt_vc_json"]; ok {
+		t.Fatalf("jwt_vc_json is not verified but is announced: %v", metadata.VPFormatsSupported)
+	}
+	if len(metadata.VPFormatsSupported) != 1 {
+		t.Fatalf("expected only dc+sd-jwt, got %v", metadata.VPFormatsSupported)
+	}
+
+	onlyUnverifiable := presentation.DCQLQuery{Credentials: []presentation.CredentialQuery{{ID: "jwt", Format: "jwt_vc_json"}}}
+	if metadata := requestObjectClientMetadata(onlyUnverifiable); metadata != nil {
+		t.Fatalf("expected no client_metadata, got %+v", metadata)
+	}
+}
+
+func TestRequestObjectOfAStoredAuthorizationCarriesAudienceAndClientMetadata(t *testing.T) {
+	row := &model.VerificationEntry{
+		ProfileOrigin: "https://verifier.example.org",
+		ClientId:      "decentralized_identifier:did:web:verifier.example.org",
+		Nonce:         "nonce-1",
+		DCQLQuery: presentation.DCQLQuery{Credentials: []presentation.CredentialQuery{
+			{ID: "role", Format: "dc+sd-jwt", Meta: map[string]any{"vct_values": []any{"https://issuer.example.org/role"}}},
+		}},
+	}
+	now := time.Unix(1700000000, 0)
+
+	_, payload, err := requestObjectClaims(row, "state-1", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var claims map[string]any
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		t.Fatal(err)
+	}
+	if claims["aud"] != "https://self-issued.me/v2" {
+		t.Fatalf("unexpected aud: %v", claims["aud"])
+	}
+	if want := "https://verifier.example.org/api/verifier/presentation/proof/state-1"; claims["response_uri"] != want {
+		t.Fatalf("response_uri: got %v, want %s", claims["response_uri"], want)
+	}
+	for key, want := range map[string]string{
+		"client_id":     row.ClientId,
+		"nonce":         row.Nonce,
+		"state":         "state-1",
+		"response_type": "vp_token",
+		"response_mode": "direct_post",
+	} {
+		if claims[key] != want {
+			t.Fatalf("%s: got %v, want %s", key, claims[key], want)
+		}
+	}
+	if claims["exp"] != float64(now.Add(15*time.Minute).Unix()) {
+		t.Fatalf("exp: got %v", claims["exp"])
+	}
+	clientMetadata, ok := claims["client_metadata"].(map[string]any)
+	if !ok {
+		t.Fatalf("client_metadata missing: %v", claims)
+	}
+	formats, ok := clientMetadata["vp_formats_supported"].(map[string]any)
+	if !ok || formats["dc+sd-jwt"] == nil {
+		t.Fatalf("vp_formats_supported missing dc+sd-jwt: %v", clientMetadata)
+	}
+	if _, ok := claims["dcql_query"]; !ok {
+		t.Fatalf("dcql_query missing: %v", claims)
 	}
 }
