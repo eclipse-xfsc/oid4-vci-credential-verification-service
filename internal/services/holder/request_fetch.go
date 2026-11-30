@@ -70,7 +70,7 @@ func sendRequestWithRedirects(
 		return nil, errors.Join(errors.New("could not create request"), err)
 	}
 
-	req.Header.Set("Accept", "application/jwt")
+	req.Header.Set("Accept", common.RequestObjectMediaType)
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -107,8 +107,8 @@ func GetHttpClient() *http.Client { return shared.SecureHTTPClient() }
 func handleSuccessfulResponse(resp *http.Response, outerClientID string) (*presentation.RequestObject, error) {
 	var object = presentation.RequestObject{}
 	cT, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if err != nil || cT != "application/oauth-authz-req+jwt" {
-		return nil, fmt.Errorf("unsupported response Content-Type `%s`, expected `application/oauth-authz-req+jwt`", resp.Header.Get("Content-Type"))
+	if err != nil || cT != common.RequestObjectMediaType {
+		return nil, fmt.Errorf("unsupported response Content-Type `%s`, expected `%s`", resp.Header.Get("Content-Type"), common.RequestObjectMediaType)
 	}
 	defer resp.Body.Close()
 

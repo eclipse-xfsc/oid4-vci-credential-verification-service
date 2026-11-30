@@ -106,7 +106,7 @@ sequenceDiagram
     CVS->>DB: Load stored transaction
     CVS->>Signer: Sign Request Object
     Signer-->>CVS: Signed JWT
-    CVS-->>Wallet: application/jwt
+    CVS-->>Wallet: application/oauth-authz-req+jwt
     Wallet->>CVS: POST direct_post (vp_token, state)
     CVS->>DB: Load nonce and original DCQL
     CVS->>Signer: Verify presentation and credentials
@@ -116,7 +116,7 @@ sequenceDiagram
     CVS-->>Wallet: Protocol response
 ```
 
-The verifier's Request Object endpoint is documented as `GET /presentation/proof/{state}/request-object/request.jwt`. The response is the **raw compact JWT** with media type `application/jwt`, not a JSON string. The documented incoming response endpoint is `POST /presentation/proof/{state}` using form fields `vp_token` and `state`.
+The verifier's Request Object endpoint is documented as `GET /presentation/proof/{state}/request-object/request.jwt`. The response is the **raw compact JWT** with media type `application/oauth-authz-req+jwt` (RFC 9101, Section 4), not a JSON string. The documented incoming response endpoint is `POST /presentation/proof/{state}` using form fields `vp_token` and `state`.
 
 The service's own verifier endpoint currently advertises **`direct_post` only**. Incoming `direct_post.jwt` is not implemented according to the supplied operator guide. Do not confuse this with the holder's ability to **send** `direct_post.jwt` to an external verifier.
 
