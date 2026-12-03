@@ -3,3 +3,6 @@
 /.vscode/
 *.tgz
 *.lock
+__debug_*
+*.zip
+verifier-output

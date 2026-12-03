@@ -7,24 +7,25 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gin-gonic/gin"
-	core "gitlab.eclipse.org/eclipse/xfsc/libraries/microservice/core/pkg/server"
-	"gitlab.eclipse.org/eclipse/xfsc/libraries/ssi/oid4vip/model/presentation"
+	core "github.com/eclipse-xfsc/microservice-core-go/pkg/server"
+
 	"github.com/eclipse-xfsc/oid4-vci-credential-verification-service/internal/common"
 	"github.com/eclipse-xfsc/oid4-vci-credential-verification-service/internal/middleware"
 	"github.com/eclipse-xfsc/oid4-vci-credential-verification-service/internal/model"
 	"github.com/eclipse-xfsc/oid4-vci-credential-verification-service/internal/services"
 	svcCommon "github.com/eclipse-xfsc/oid4-vci-credential-verification-service/internal/services/common"
+	"github.com/eclipse-xfsc/oid4-vci-vp-library/model/presentation"
+	"github.com/gin-gonic/gin"
 )
 
 const (
-	UnsupportedResponseType  = "Unsupported ResponseType"
-	NoClientId               = "No Client Id"
-	NoResponseType           = "No ResponseType"
-	NoRedirectUri            = "No Redirect Uri"
-	NoNonce                  = "No nonce"
-	NoPresentationDefinition = "No Presentation Definition present"
-	TenantIdMissing          = "Tenant Id missing"
+	UnsupportedResponseType = "Unsupported ResponseType"
+	NoClientId              = "No Client Id"
+	NoResponseType          = "No ResponseType"
+	NoRedirectUri           = "No Redirect Uri"
+	NoNonce                 = "No nonce"
+	NoDCQLQuery             = "No DCQL query present"
+	TenantIdMissing         = "Tenant Id missing"
 
 	DefaultPresentationRequestTTL = 3600
 )
@@ -33,8 +34,10 @@ func AddExternalRoutes(server *core.Server, authHandler *services.AuthorizationH
 	server.Add(func(rg *gin.RouterGroup) {
 		config := common.GetEnvironment().GetConfig()
 		g := rg.Group(services.CredentialApiGroup)
+		// Holder wallet API follows microservice-core-go /v1/:tenantId prefix.
+		registerHolderRoutes(rg.Group("/api/presentation"), authHandler, config)
 		mWGroup := g.Group(services.DirectGroup)
-		mWGroup.Use(middleware.VerifyId(common.GetEnvironment()))
+		mWGroup.Use(middleware.VerifyState(common.GetEnvironment()))
 		mWGroup.GET("/:id/request-object/request.jwt", func(ctx *gin.Context) {
 			ResponseRequestObject(ctx, requestor, config)
 		})
@@ -66,11 +69,11 @@ func AddExternalRoutes(server *core.Server, authHandler *services.AuthorizationH
 // @Param x-ttl header int 200 "TTL"
 // @Param x-did header int false "DID"
 // @Param x-key header int false "KEY"
-// @Param presentationDefinition query string true "Presentation Definition base64 url encoded"
+// @Param dcqlQuery query string true "DCQL query base64url encoded"
 // @Success 200 {string} jwt
 // @Failure 400 {object} services.ServerErrorResponse
 // @Failure 500 {object} services.ServerErrorResponse
-// @Router /presentation/request [get]
+// @Router /v1/tenants/{tenantId}/presentation/request [get]
 func HandleRequestPresentation(requestor *services.PresentationRequestor, config *model.Config) func(ctx *gin.Context) {
 	return func(ctx *gin.Context) {
 		queryParams := ctx.Request.URL.Query()
@@ -78,35 +81,35 @@ func HandleRequestPresentation(requestor *services.PresentationRequestor, config
 		if err != nil {
 			ttl = DefaultPresentationRequestTTL
 		}
+		clientID := ctx.Request.Header.Get("x-client-id")
+		if clientID == "" {
+			did := ctx.Request.Header.Get("x-did")
+			if did != "" {
+				clientID = "decentralized_identifier:" + did
+			}
+		}
 		var options = svcCommon.PresentationRequestOptions{
-			TenantId:  ctx.Request.Header.Get("x-tenantId"),
-			RequestId: queryParams.Get("requestId"),
-			GroupId:   ctx.Request.Header.Get("x-groupId"),
-			Ttl:       ttl,
+			TenantId: ctx.Request.Header.Get("x-tenantId"), RequestId: queryParams.Get("requestId"),
+			GroupId: ctx.Request.Header.Get("x-groupId"), Ttl: ttl, ClientId: clientID,
 		}
-		id, err := services.SignId(options.TenantId, config.SigningKey)
+		state, err := svcCommon.EncodeVerificationState(options.GroupId, options.RequestId)
 		if err != nil {
-			services.ErrorResponse(ctx, "Error signing id", err)
+			services.ErrorResponse(ctx, "Error creating verification state", err)
 			return
 		}
-		options.Id = id
-		var definition presentation.PresentationDefinition
-		definitionReader := base64.NewDecoder(base64.URLEncoding, strings.NewReader(queryParams.Get("presentationDefinition")))
+		var query presentation.DCQLQuery
+		queryReader := base64.NewDecoder(base64.RawURLEncoding, strings.NewReader(queryParams.Get("dcqlQuery")))
+		err = json.NewDecoder(queryReader).Decode(&query)
 		if err != nil {
-			services.ErrorResponse(ctx, "Error decoding presentation definition", err)
+			services.ErrorResponse(ctx, "Error decoding DCQL query", err)
 			return
 		}
-		err = json.NewDecoder(definitionReader).Decode(&definition)
-		if err != nil {
-			services.ErrorResponse(ctx, "Error decoding presentation definition json", err)
-			return
-		}
-		err = requestor.CreatePresentationRequest(definition, options, ctx.Request.Context())
+		err = requestor.CreatePresentationRequest(query, options, ctx.Request.Context())
 		if err != nil {
 			services.ErrorResponse(ctx, "Error creating presentation request", err)
 			return
 		}
-		JwtResponse(ctx, requestor, config.PublicBasePath, id, options.TenantId, options.GroupId, ctx.Request.Header.Get("x-did"), ctx.Request.Header.Get("x-key"), config.ExternalPresentation.ClientUrlSchema)
+		JwtResponse(ctx, requestor, config.PublicBasePath, state, options.TenantId, options.GroupId, ctx.Request.Header.Get("x-did"), ctx.Request.Header.Get("x-key"), config.ExternalPresentation.ClientUrlSchema)
 	}
 }
 
@@ -121,7 +124,7 @@ func HandleRequestPresentation(requestor *services.PresentationRequestor, config
 // @Success 200 {string} jwt
 // @Failure 400 {object} services.ServerErrorResponse
 // @Failure 500 {object} services.ServerErrorResponse
-// @Router /presentation/proof/{id}/request-object/request.jwt [get]
+// @Router /v1/tenants/{tenantId}/presentation/proof/{id}/request-object/request.jwt [get]
 func ResponseRequestObject(c *gin.Context, requestor *services.PresentationRequestor, config *model.Config) {
 
 	id, b := c.Params.Get("id")
@@ -129,7 +132,7 @@ func ResponseRequestObject(c *gin.Context, requestor *services.PresentationReque
 
 	path := strings.Replace(c.Request.RequestURI, "/"+id+"/request-object/request.jwt", "", -1)
 	if b && b2 {
-		JwtResponse(c, requestor, path, id, tenantId, c.Request.Header.Get("x-group"), c.Request.Header.Get("x-did"), c.Request.Header.Get("x-key"), config.ExternalPresentation.ClientUrlSchema)
+		JwtResponse(c, requestor, path, id, tenantId, c.Request.Header.Get("x-groupId"), c.Request.Header.Get("x-did"), "", config.ExternalPresentation.ClientUrlSchema)
 
 	} else {
 		services.ErrorResponse(c, "Params not found.", http.ErrNotSupported)
@@ -144,32 +147,5 @@ func JwtResponse(c *gin.Context, requestor *services.PresentationRequestor, path
 		services.ErrorResponse(c, "Request object fetching failed.", err)
 	}
 	c.Header("Content-Type", "application/jwt")
-	c.JSON(200, string(str))
-}
-
-func RespondToken(c *gin.Context, authRequest presentation.RequestObject, tenantId string) {
-
-	r, err := http.NewRequest("GET", authRequest.PresentationDefinitionUri, nil)
-	r.Header.Add("Content-Type", "application/json")
-	if err != nil {
-		services.InternalErrorResponse(c, err.Error(), err)
-		return
-	}
-
-	client := &http.Client{}
-	res, err := client.Do(r)
-	if err != nil {
-		services.InternalErrorResponse(c, "Presentation Definition URI not reachable.", err)
-		return
-	}
-
-	defer res.Body.Close()
-
-	var presentationDefinition presentation.PresentationDefinition
-
-	derr := json.NewDecoder(res.Body).Decode(&presentationDefinition)
-	if derr != nil {
-		services.InternalErrorResponse(c, "Presentation Definition not valid.", err)
-		return
-	}
+	c.Data(http.StatusOK, "application/jwt", str)
 }

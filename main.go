@@ -1,26 +1,32 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"log"
+	"os"
+	"time"
 
-	"github.com/kelseyhightower/envconfig"
-	conf "gitlab.eclipse.org/eclipse/xfsc/libraries/microservice/core/pkg/config"
-	logr "gitlab.eclipse.org/eclipse/xfsc/libraries/microservice/core/pkg/logr"
-	server "gitlab.eclipse.org/eclipse/xfsc/libraries/microservice/core/pkg/server"
+	conf "github.com/eclipse-xfsc/microservice-core-go/pkg/config"
+	logr "github.com/eclipse-xfsc/microservice-core-go/pkg/logr"
+	server "github.com/eclipse-xfsc/microservice-core-go/pkg/server"
+
 	"github.com/eclipse-xfsc/oid4-vci-credential-verification-service/internal/api"
 	"github.com/eclipse-xfsc/oid4-vci-credential-verification-service/internal/common"
 	"github.com/eclipse-xfsc/oid4-vci-credential-verification-service/internal/connection"
 	"github.com/eclipse-xfsc/oid4-vci-credential-verification-service/internal/messaging"
+	"github.com/eclipse-xfsc/oid4-vci-credential-verification-service/internal/migration"
 	"github.com/eclipse-xfsc/oid4-vci-credential-verification-service/internal/model"
 	"github.com/eclipse-xfsc/oid4-vci-credential-verification-service/internal/services"
+	"github.com/kelseyhightower/envconfig"
 )
 
 var env *common.Environment
 
 func connectDb() error {
 	// Establish connections
-	dbSession, err := connection.Connection(env)
+	cfg := env.GetConfig()
+	dbSession, err := connection.Connection(cfg.Cassandra.Hosts, cfg.Cassandra.User, cfg.Cassandra.Password)
 	if err != nil {
 		env.GetLogger().Error(err, "Database could not be connected")
 		return err
@@ -39,6 +45,16 @@ func connectDb() error {
 // @host			localhost:8080
 
 func main() {
+	// The DID library expects the unprefixed variable. Preserve an explicit
+	// DID_RESOLVER override, otherwise use the injected provider output.
+	injected, ok := os.LookupEnv("CREDENTIALVERIFICATION_DID_RESOLVER")
+
+	if !ok {
+		log.Fatalf("did resolver required  %t", "CREDENTIALVERIFICATION_DID_RESOLVER not set")
+	}
+
+	_ = os.Setenv("DID_RESOLVER", injected)
+
 	env = common.GetEnvironment()
 	var config model.Config
 	err := conf.LoadConfig("CREDENTIALVERIFICATION", &config, nil)
@@ -65,6 +81,19 @@ func main() {
 		env.SetConfig(&config)
 		err = connectDb()
 		if err == nil {
+			migrationTimeout := config.Migrations.Timeout
+			if migrationTimeout <= 0 {
+				migrationTimeout = 2 * time.Minute
+			}
+			if err := migration.Run(context.Background(), env.GetSession(), migration.Config{
+				Enabled: config.Migrations.Enabled,
+				Table:   config.Migrations.Table,
+				Timeout: migrationTimeout,
+			}); err != nil {
+				logger.Error(err, "Failed applying Cassandra migrations")
+				return
+			}
+
 			server := server.New(env, config.BaseConfig.ServerMode)
 
 			logger.Debug("Start Server")
