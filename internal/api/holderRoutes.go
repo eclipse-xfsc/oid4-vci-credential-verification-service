@@ -14,11 +14,8 @@ import (
 // holderContext is supplied by the trusted XFSC gateway and microservice-core-go.
 // The URL tenant is authoritative; forwarded headers are routing context, not authentication.
 type holderContext struct {
-	TenantID  string
-	GroupID   string
-	Namespace string
-	Group     string
-	Host      string
+	TenantID string
+	GroupID  string
 }
 
 func resolveHolderContext(c *gin.Context) (holderContext, bool) {
@@ -29,13 +26,11 @@ func resolveHolderContext(c *gin.Context) (holderContext, bool) {
 		return holderContext{}, false
 	}
 	groupID := strings.TrimSpace(c.GetHeader("x-groupid"))
-	namespace := strings.TrimSpace(c.GetHeader("x-namespace"))
-	keyGroup := strings.TrimSpace(c.GetHeader("x-group"))
-	if groupID == "" || namespace == "" || keyGroup == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "x-groupid, x-namespace and x-group headers are required"})
+	if groupID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "x-groupid header is required"})
 		return holderContext{}, false
 	}
-	return holderContext{TenantID: tenant, GroupID: groupID, Namespace: namespace, Group: keyGroup, Host: c.GetHeader("x-host")}, true
+	return holderContext{TenantID: tenant, GroupID: groupID}, true
 }
 
 // requireHolderContext enforces the expected upstream context shape; authorization
@@ -149,18 +144,12 @@ func registerHolderRoutes(g *gin.RouterGroup, auth *holder.AuthorizationHandler,
 		if row == nil {
 			return
 		}
-		var input struct {
-			holder.PresentationSelection
-			model.FulfillPresentationRequest
-		}
+		var input holder.PresentationSelection
 		if err := c.ShouldBindJSON(&input); err != nil {
 			c.JSON(400, gin.H{"error": err.Error()})
 			return
 		}
-		// Key routing is fixed by the trusted gateway context, never by JSON payload.
-		input.SignNamespace = getHolderContext(c).Namespace
-		input.SignGroup = getHolderContext(c).Group
-		if err := holder.FulfillSelected(c.Request.Context(), cfg, row, input.FulfillPresentationRequest, input.PresentationSelection); err != nil {
+		if err := holder.FulfillSelected(c.Request.Context(), cfg, row, input); err != nil {
 			c.JSON(422, gin.H{"error": err.Error()})
 			return
 		}

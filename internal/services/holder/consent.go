@@ -11,15 +11,19 @@ import (
 )
 
 // FulfillSelected is shared by manual HTTP approval and automated NATS processing.
-func FulfillSelected(ctx context.Context, cfg *model.Config, row *model.VerificationEntry, sign model.FulfillPresentationRequest, selection PresentationSelection) error {
-	if sign.HolderDid == "" || sign.SignKey == "" {
-		return errors.New("signing identity is required")
+func FulfillSelected(ctx context.Context, cfg *model.Config, row *model.VerificationEntry, selection PresentationSelection) error {
+	if row == nil {
+		return errors.New("missing presentation request")
 	}
-	// Namespace and key group are independent of tenantId and holder groupId.
-	// HTTP callers receive them from trusted gateway headers; NATS from its
-	// separately configured machine account context.
-	if sign.SignNamespace == "" || sign.SignGroup == "" {
-		return errors.New("signing namespace and key group are required")
+	interaction := "human"
+	if row.ConsentMode == model.ConsentAuto {
+		interaction = "machine"
+	} else if row.ConsentMode != model.ConsentManual {
+		return errors.New("unsupported consent mode")
+	}
+	profile, err := shared.GetPresentationProfile(ctx, row.TenantId, row.GroupId, "holder", interaction)
+	if err != nil {
+		return err
 	}
 	acquired, err := shared.TransitionPresentation(ctx, row, model.StatusPending, model.StatusProcessing)
 	if err != nil {
@@ -34,15 +38,15 @@ func FulfillSelected(ctx context.Context, cfg *model.Config, row *model.Verifica
 			_, _ = shared.TransitionPresentation(ctx, row, model.StatusProcessing, model.StatusFailed)
 		}
 	}()
-	groups, err := resolveCredentials(ctx, cfg, row)
+	storage, err := resolveStorage(ctx, cfg, row)
 	if err != nil {
 		return err
 	}
-	selectedResult, err := FilterSelectedCredentials(groups, selection)
+	selectedResult, err := FilterSelectedCredentials(storage.Groups, selection)
 	if err != nil {
 		return err
 	}
-	proof := ProofModel{Payload: selectedResult, SignNamespace: sign.SignNamespace, SignGroup: sign.SignGroup, SignKey: sign.SignKey, HolderDid: sign.HolderDid}
+	proof := ProofModel{Payload: selectedResult, SignNamespace: profile.KeyNamespace, SignGroup: profile.KeyGroup, SignKey: profile.KeyID, HolderDid: profile.DID, HolderBindings: storage.HolderBindings}
 	logger := commonTypes.GetEnvironment().GetLogger()
 	token, err := signerServiceSignPresentations(proof, row, logger, cfg)
 	if err != nil {

@@ -13,7 +13,7 @@ import (
 // AutoConsent delegates the entire decision to the external policy endpoint.
 // Contract: {tenantId,groupId,clientId,dcqlQuery,credentials:[{queryId,credentialId}]}
 // -> {approved:boolean,selections:[{queryId,credentialId,claimIds?}]}.
-func AutoConsent(ctx context.Context, cfg *model.Config, row *model.VerificationEntry, sign model.FulfillPresentationRequest) error {
+func AutoConsent(ctx context.Context, cfg *model.Config, row *model.VerificationEntry) error {
 	if row.ConsentMode != model.ConsentAuto {
 		return errors.New("auto consent is not enabled for this request")
 	}
@@ -39,7 +39,10 @@ func AutoConsent(ctx context.Context, cfg *model.Config, row *model.Verification
 		return err
 	}
 
-	result := output["result"].(map[string]interface{})
+	result, ok := output["result"].(map[string]interface{})
+	if !ok {
+		return errors.New("invalid policy result")
+	}
 
 	approved, ok := result["approved"].(bool)
 	if !ok {
@@ -66,5 +69,5 @@ func AutoConsent(ctx context.Context, cfg *model.Config, row *model.Verification
 	if len(selection.Selections) == 0 {
 		return fmt.Errorf("policy approved without a selection")
 	}
-	return FulfillSelected(ctx, cfg, row, sign, selection)
+	return FulfillSelected(ctx, cfg, row, selection)
 }

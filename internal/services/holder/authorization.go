@@ -296,12 +296,8 @@ func (handler *AuthorizationHandler) receive(msg *nats.Msg) {
 		result.Error = fmt.Sprintf("cannot reload presentation request: %v", err)
 		return
 	}
-	sign := model.FulfillPresentationRequest{HolderDid: remoteRequest.Did,
-		SignKey:       remoteRequest.Key,
-		SignNamespace: remoteRequest.Namespace,
-		SignGroup:     remoteRequest.Group}
 
-	if err := AutoConsent(ctx, handler.config, row, sign); err != nil {
+	if err := AutoConsent(ctx, handler.config, row); err != nil {
 		result.Error = fmt.Sprintf("auto consent failed: %v", err)
 		handler.logger.Error(err, "Auto consent processing failed", "requestId", remoteRequest.RequestId)
 		return
