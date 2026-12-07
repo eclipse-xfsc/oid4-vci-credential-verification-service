@@ -349,3 +349,7 @@ The original documentation calls for a complete Go build, signer integration tes
 - **Route prefixes:** Verify gateway routing; older documents inconsistently use `/v1/{tenantId}` and `/v1/tenants/{tenantId}`.
 - **NATS URI construction:** The original operator guide warns that a host field containing a path can generate invalid URLs. Validate returned authorization URLs.
 - **Legacy scripts and documentation:** Old `presentation_definition`, `/fulfill` and external presentation-policy examples should not be reused without migration.
+
+### Holder signing identities
+
+Manual approval accepts selections only; automated consent resolves the machine profile. The profile supplies the W3C VP signing key and authorized namespace/group. SD-JWT uses the storage response's `holderBindings` keyed by credential ID. The signer output KB-JWT is checked against the issuer confirmation JWK, audience, nonce and SD hash before transmission. Missing bindings, unsupported confirmation methods, unbound SD-JWT and explicit W3C confirmation bindings currently fail closed. No legacy key discovery is performed. W3C VP signing still requires the profile key to be authorized by its DID document. The trusted gateway must authenticate and authorize tenant/account headers. The older internal proof endpoint cannot supply SD-JWT bindings via JSON. Run `go mod tidy` and `go test ./...` with Go 1.25 or newer before deployment.

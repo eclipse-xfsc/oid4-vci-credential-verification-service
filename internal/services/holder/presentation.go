@@ -360,11 +360,15 @@ func signerServiceSignPresentations(payload ProofModel, row *model.VerificationE
 				if !ok {
 					return nil, fmt.Errorf("missing disclosure selection for SD-JWT credential %s/%s", queryID, credentialID)
 				}
+				binding, publicKey, err := resolveSDJWTBinding(payload, credentialID, compact)
+				if err != nil {
+					return nil, err
+				}
 				request := map[string]interface{}{
-					"group":           payload.SignGroup,
+					"group":           binding.Group,
 					"issuer":          payload.HolderDid,
-					"key":             payload.SignKey,
-					"namespace":       payload.SignNamespace,
+					"key":             binding.KeyId,
+					"namespace":       binding.Namespace,
 					"presentation":    compact,
 					"format":          string(types.SDJWT),
 					"aud":             row.ClientId,
@@ -375,6 +379,9 @@ func signerServiceSignPresentations(payload ProofModel, row *model.VerificationE
 				signed, err := processPresentationData(request, logger, config)
 
 				if err != nil {
+					return nil, err
+				}
+				if err := verifyBindingProof(strings.TrimSpace(string(signed)), compact, publicKey, row.ClientId, row.Nonce); err != nil {
 					return nil, err
 				}
 				logger.Info("Presentation signed", "tokenBytes", len(signed))
@@ -397,6 +404,9 @@ func signerServiceSignPresentations(payload ProofModel, row *model.VerificationE
 
 			credentials := make([]interface{}, 0, len(group.Credentials))
 			for _, credential := range group.Credentials {
+				if err := rejectLDPBinding(credential.Data); err != nil {
+					return nil, err
+				}
 				credentials = append(credentials, credential.Data)
 			}
 			verPres["verifiableCredential"] = credentials

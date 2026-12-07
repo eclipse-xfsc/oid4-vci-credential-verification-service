@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	messaging "github.com/eclipse-xfsc/nats-message-library"
 	shared "github.com/eclipse-xfsc/oid4-vci-credential-verification-service/internal/services/common"
 	"io"
 	"net/http"
@@ -17,9 +18,10 @@ import (
 )
 
 type storageCredentialResponse struct {
-	Credentials map[string]interface{}      `json:"credentials,omitempty"`
-	Receipt     string                      `json:"receipt,omitempty"`
-	Groups      []presentation.FilterResult `json:"groups,omitempty"`
+	HolderBindings map[string]messaging.HolderBinding `json:"holderBindings,omitempty"`
+	Credentials    map[string]interface{}             `json:"credentials,omitempty"`
+	Receipt        string                             `json:"receipt,omitempty"`
+	Groups         []presentation.FilterResult        `json:"groups,omitempty"`
 }
 
 // resolveCredentials asks Credential Storage Service to evaluate the persisted
@@ -27,7 +29,7 @@ type storageCredentialResponse struct {
 // deployment model. Region and country are intentionally read from static
 // service configuration for now; a future tenant service can replace only
 // this resolution without changing the holder flow.
-func resolveCredentials(ctx context.Context, cfg *model.Config, row *model.VerificationEntry) ([]presentation.FilterResult, error) {
+func resolveStorage(ctx context.Context, cfg *model.Config, row *model.VerificationEntry) (*storageCredentialResponse, error) {
 	if cfg.StorageServiceURL == "" {
 		return nil, errors.New("storage service URL is not configured")
 	}
@@ -82,10 +84,18 @@ func resolveCredentials(ctx context.Context, cfg *model.Config, row *model.Verif
 	if len(result.Groups) == 0 {
 		return nil, errors.New("no credentials satisfy the DCQL query")
 	}
-	return result.Groups, nil
+	return &result, nil
 }
 
 // GetCredentialCandidates exposes server-side DCQL matches to the authenticated wallet.
 func GetCredentialCandidates(ctx context.Context, cfg *model.Config, row *model.VerificationEntry) ([]presentation.FilterResult, error) {
 	return resolveCredentials(ctx, cfg, row)
+}
+
+func resolveCredentials(ctx context.Context, cfg *model.Config, row *model.VerificationEntry) ([]presentation.FilterResult, error) {
+	result, err := resolveStorage(ctx, cfg, row)
+	if err != nil {
+		return nil, err
+	}
+	return result.Groups, nil
 }

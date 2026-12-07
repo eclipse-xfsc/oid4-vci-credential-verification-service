@@ -4,16 +4,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	messaging "github.com/eclipse-xfsc/nats-message-library"
 
 	"github.com/eclipse-xfsc/oid4-vci-vp-library/model/presentation"
 )
 
 type ProofModel struct {
-	Payload       *SelectedCredentialResult `json:"payload"`
-	SignNamespace string                    `json:"signNamespace"`
-	SignKey       string                    `json:"signKey"`
-	SignGroup     string                    `json:"signGroup"`
-	HolderDid     string                    `json:"holderDid"`
+	HolderBindings map[string]messaging.HolderBinding `json:"-"`
+	Payload        *SelectedCredentialResult          `json:"payload"`
+	SignNamespace  string                             `json:"signNamespace"`
+	SignKey        string                             `json:"signKey"`
+	SignGroup      string                             `json:"signGroup"`
+	HolderDid      string                             `json:"holderDid"`
 }
 type CredentialSelection struct {
 	QueryId      string   `json:"queryId"`
