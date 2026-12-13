@@ -286,12 +286,22 @@ func postResponse(ctx context.Context, vpToken presentation.VPToken, row *model.
 		return err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	// Log only the response envelope, never credentials or JWE contents.
+	logger.Info("OID4VP authorization response sending",
+		"response_mode", row.ResponseMode,
+		"encrypted", formdata.Has("response"),
+		"vp_token", formdata.Has("vp_token"),
+	)
 	rep, err := shared.ExternalHTTPClient(commonTypes.GetEnvironment().GetConfig()).Do(req)
 	if err != nil {
 		shared.LogRouting("holder.response.post_failed", row.TenantId, row.GroupId, row.RequestId, "", "", "", true)
 		return err
 	}
 	defer rep.Body.Close()
+	logger.Info("OID4VP authorization response received",
+		"response_mode", row.ResponseMode,
+		"status_code", rep.StatusCode,
+	)
 	if rep.StatusCode < http.StatusOK || rep.StatusCode >= http.StatusMultipleChoices {
 		body, _ := io.ReadAll(rep.Body)
 		return fmt.Errorf("response uri %s responded with %d: %s", row.ResponseUri, rep.StatusCode, string(body))

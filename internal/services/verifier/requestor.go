@@ -135,6 +135,16 @@ func (requestor *PresentationRequestor) GetRequestObjectAndSetObjectFetched(ctx 
 			return nil, err
 		}
 
+		ttl, err := common.RemainingTTL(ctx, row)
+		if err != nil {
+			return nil, err
+		}
+		if ttl <= 0 {
+			return nil, errors.New("request object expired")
+		}
+		if ttl > 900 {
+			ttl = 900
+		}
 		authRequest := presentation.AuthorizationRequest{
 			ClientID:     row.ClientId,
 			ResponseURI:  clientUrl.String(),
@@ -143,7 +153,7 @@ func (requestor *PresentationRequestor) GetRequestObjectAndSetObjectFetched(ctx 
 			State:        id,
 			ResponseMode: "direct_post",
 			DCQLQuery:    &row.DCQLQuery,
-			Expiration:   time.Now().Add(15 * time.Minute).Unix(),
+			Expiration:   time.Now().Add(time.Duration(ttl) * time.Second).Unix(),
 		}
 		requestor.logger.Info("OID4VP authorization request prepared", "tenantId", tenantId, "groupId", state.GroupId, "requestId", state.RequestId, "responseMode", authRequest.ResponseMode, "responseType", authRequest.ResponseType)
 		if err := authRequest.Validate(); err != nil {
@@ -155,6 +165,16 @@ func (requestor *PresentationRequestor) GetRequestObjectAndSetObjectFetched(ctx 
 			return nil, err
 		}
 
+		// Static discovery: add aud independently of the VP library model.
+		var claims map[string]json.RawMessage
+		if err := json.Unmarshal(pb, &claims); err != nil {
+			return nil, err
+		}
+		claims["aud"], _ = json.Marshal(common.RequestObjectAudience)
+		pb, err = json.Marshal(claims)
+		if err != nil {
+			return nil, err
+		}
 		req := createRequestObjectTokenRequest(row, pb)
 
 		js, err := json.Marshal(req)
@@ -195,6 +215,14 @@ func (requestor *PresentationRequestor) GetRequestObjectAndSetObjectFetched(ctx 
 		if rep.Error != nil || len(rep.Token) == 0 {
 			common.LogRouting("signer.create_token.rejected", req.TenantId, req.GroupId, row.RequestId, req.Namespace, req.Group, req.Key, true)
 			return nil, errors.New("signer rejected request or returned empty token")
+		}
+		header, err := common.RequestObjectHeader(string(rep.Token))
+		if err != nil {
+			return nil, fmt.Errorf("invalid signer request object: %w", err)
+		}
+		expectedKID := strings.TrimPrefix(row.ClientId, "decentralized_identifier:") + "#" + row.ProfileKeyID
+		if header["kid"] != expectedKID {
+			return nil, errors.New("signer returned unexpected request object kid")
 		}
 		common.LogRouting("signer.create_token.success", req.TenantId, req.GroupId, row.RequestId, req.Namespace, req.Group, req.Key, false)
 		requestor.logger.Info("OID4VP signer replied", "tenantId", tenantId, "requestId", state.RequestId, "tokenBytes", len(rep.Token))
@@ -442,7 +470,7 @@ func createRequestObjectTokenRequest(
 	kid := did + "#" + row.ProfileKeyID
 
 	header, _ := json.Marshal(map[string]string{
-		"typ": "oauth-authz-req+jwt",
+		"typ": common.RequestObjectType,
 		"kid": kid,
 	})
 

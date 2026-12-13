@@ -29,3 +29,15 @@ func TestRequestObjectSignerRouting(t *testing.T) {
 		t.Fatal("payload changed")
 	}
 }
+
+func TestRequestObjectSignerHeader(t *testing.T) {
+	row := &model.VerificationEntry{ClientId: "decentralized_identifier:did:web:example.com", ProfileKeyID: "key-a"}
+	req := createRequestObjectTokenRequest(row, []byte(`{}`))
+	var header map[string]string
+	if err := json.Unmarshal(req.Header, &header); err != nil {
+		t.Fatal(err)
+	}
+	if header["typ"] != "oauth-authz-req+jwt" || header["kid"] != "did:web:example.com#key-a" {
+		t.Fatalf("unexpected signer header: %v", header)
+	}
+}

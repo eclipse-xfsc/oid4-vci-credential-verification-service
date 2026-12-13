@@ -1,0 +1,32 @@
+{
+  "iat": 0,
+  "exp": 900,
+  "aud": "https://self-issued.me/v2",
+  "response_type": "vp_token",
+  "client_id": "decentralized_identifier:did:web:metadata.example.test:verifier",
+  "response_uri": "https://agent.example.test/oid4vp/invitation/authorize?session=test",
+  "response_mode": "direct_post.jwt",
+  "nonce": "test-nonce",
+  "dcql_query": {
+    "credentials": [{
+      "id": "cmvti86iu09geektg5s95xllw",
+      "require_cryptographic_holder_binding": true,
+      "multiple": false,
+      "format": "dc+sd-jwt",
+      "claims": [{"path": ["test"]}],
+      "meta": {"vct_values": ["https://metadata.example.test/types/typetype"]}
+    }]
+  },
+  "client_metadata": {
+    "jwks": {"keys": [{"kty": "EC", "crv": "P-256", "x": "", "y": "", "alg": "ECDH-ES", "kid": "test-encryption-key", "use": "enc"}]},
+    "vp_formats_supported": {
+      "dc+sd-jwt": {
+        "sd-jwt_alg_values": ["RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512", "EdDSA", "Ed25519", "ES256K"],
+        "kb-jwt_alg_values": ["RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512", "EdDSA", "Ed25519", "ES256K"]
+      }
+    },
+    "encrypted_response_enc_values_supported": ["A128GCM", "A256GCM", "A128CBC-HS256"],
+    "client_name": "Paradym-style test verifier"
+  },
+  "state": "test-state"
+}

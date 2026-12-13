@@ -505,7 +505,7 @@
             "get": {
                 "description": "Responds with a request object by fetching the request object and setting it as fetched",
                 "produces": [
-                    "application/jwt"
+                    "application/oauth-authz-req+jwt"
                 ],
                 "tags": [
                     "external"
@@ -553,7 +553,7 @@
             "get": {
                 "description": "Handles the request for presentation by creating a presentation request with the provided parameters",
                 "produces": [
-                    "application/jwt"
+                    "application/oauth-authz-req+jwt"
                 ],
                 "tags": [
                     "external"
