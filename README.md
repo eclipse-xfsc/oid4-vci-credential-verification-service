@@ -353,3 +353,62 @@ The original documentation calls for a complete Go build, signer integration tes
 ### Holder signing identities
 
 Manual approval accepts selections only; automated consent resolves the machine profile. The profile supplies the W3C VP signing key and authorized namespace/group. SD-JWT uses the storage response's `holderBindings` keyed by credential ID. The signer output KB-JWT is checked against the issuer confirmation JWK, audience, nonce and SD hash before transmission. Missing bindings, unsupported confirmation methods, unbound SD-JWT and explicit W3C confirmation bindings currently fail closed. No legacy key discovery is performed. W3C VP signing still requires the profile key to be authorized by its DID document. The trusted gateway must authenticate and authorize tenant/account headers. The older internal proof endpoint cannot supply SD-JWT bindings via JSON. Run `go mod tidy` and `go test ./...` with Go 1.25 or newer before deployment.
+
+### OID4VP self-link acceptance test
+
+The verifier serves signed Request Objects as `application/oauth-authz-req+jwt`.
+The holder requires the same media type and the protected JOSE `typ`
+`oauth-authz-req+jwt` (OpenID4VP 1.0 §5). The verifier rejects signer output
+with a missing/wrong type or key ID before updating the fetched status.
+This service uses the static-discovery audience `https://self-issued.me/v2`
+(§5.8); dynamic discovery and POST request_uri negotiation are not added here.
+
+Offline regression tests:
+
+```sh
+go test ./internal/services/common ./internal/services/verifier ./internal/services/holder -run 'TestRequestObject|TestVerifyExternalRequestJWT' -count=1
+```
+
+Live acceptance test (running verifier, Cassandra, NATS, signer, configured
+permission set and externally resolvable DID; HTTPS with a trusted certificate):
+
+```sh
+API_BASE=http://127.0.0.1:8080 TENANT_ID=demo-tenant GROUP_ID=test \
+  bash scripts/verifier-self-link-test.sh mitgliedschaft
+```
+
+Or supply a fresh link from the create endpoint:
+
+```sh
+OID4VP_TEST_LINK='openid4vp://?...' go test ./internal/services/holder \
+  -run '^TestOwnAuthorizationLink$' -count=1 -v
+```
+
+The live test uses the real holder link parser, HTTP fetch, DID signature
+verification and authorization request validation; it does not submit a VP,
+create holder consent state or bypass outbound URL security. It advances the
+verifier transaction to request-object-fetched, so use a dedicated test request.
+Without `OID4VP_TEST_LINK` it is skipped. The verifier's signer-output check
+is structural, not a second cryptographic signature verification.
+
+### Paradym interoperability regression
+
+The captured Paradym invocation is tested offline for exact URI decoding,
+parameter order, independent request and DID hosts, and ambiguous parameters:
+
+```sh
+go test ./internal/services/holder -run '^TestParadymInvocation$' -count=1 -v
+```
+
+For actual HTTP media type, JOSE type, DID signature, audience and authorization
+request validation, use a **fresh** Paradym invitation (the captured URI may expire):
+
+```sh
+OID4VP_PARADYM_TEST_LINK='openid4vp://?request_uri=...&client_id=...' \
+  go test ./internal/services/holder -run '^TestParadymLiveAuthorizationLink$' -count=1 -v
+```
+
+This test is opt-in and does not send a presentation. Retrieving the request may
+change the external verification session state. The offline fixture is a captured
+invocation URI, not a captured JWT; no claims about its JOSE header or payload
+are made. Strict OID4VP 1.0 validation remains enabled.

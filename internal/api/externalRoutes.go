@@ -62,7 +62,7 @@ func AddExternalRoutes(server *core.Server, authHandler *services.AuthorizationH
 // @Summary Handles the request for presentation
 // @Description Handles the request for presentation by creating a presentation request with the provided parameters
 // @Tags external
-// @Produce application/jwt
+// @Produce application/oauth-authz-req+jwt
 // @Param x-tenantId header string true "Tenant ID"
 // @Param requestId query string true "Request ID"
 // @Param x-groupId header string true "Group ID"
@@ -117,7 +117,7 @@ func HandleRequestPresentation(requestor *services.PresentationRequestor, config
 // @Summary Responds with a request object
 // @Description Responds with a request object by fetching the request object and setting it as fetched
 // @Tags external
-// @Produce application/jwt
+// @Produce application/oauth-authz-req+jwt
 // @Param x-tenantId header string true "Tenant ID"
 // @Param x-groupId header string true "Group ID"
 // @Param id path string true "Proof ID"
@@ -145,7 +145,8 @@ func JwtResponse(c *gin.Context, requestor *services.PresentationRequestor, path
 
 	if err != nil {
 		services.ErrorResponse(c, "Request object fetching failed.", err)
+		return
 	}
-	c.Header("Content-Type", "application/jwt")
-	c.Data(http.StatusOK, "application/jwt", str)
+	c.Header("Content-Type", svcCommon.RequestObjectMediaType)
+	c.Data(http.StatusOK, svcCommon.RequestObjectMediaType, str)
 }

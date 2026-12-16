@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 
+	shared "github.com/eclipse-xfsc/oid4-vci-credential-verification-service/internal/services/common"
+
 	ssijwt "github.com/eclipse-xfsc/ssi-jwt/v2"
 	"github.com/lestrrat-go/jwx/v2/jwt"
 )
@@ -30,7 +32,7 @@ func verifyExternalRequestJWT(_ context.Context, compact, outerClientID string) 
 		err = json.Unmarshal(b, &m)
 		return m, err
 	}
-	header, err := decode(parts[0])
+	header, err := shared.RequestObjectHeader(compact)
 	if err != nil {
 		return nil, err
 	}
@@ -54,12 +56,6 @@ func verifyExternalRequestJWT(_ context.Context, compact, outerClientID string) 
 	if header["jwk"] != nil || header["jku"] != nil || header["x5u"] != nil {
 		return nil, errors.New("untrusted JWS key source forbidden")
 	}
-	alg, _ := header["alg"].(string)
-	switch alg {
-	case "EdDSA", "ES256", "RS256", "PS256":
-	default:
-		return nil, errors.New("unsupported JWS algorithm")
-	}
 	token, err := ssijwt.Parse(compact, jwt.WithValidate(true))
 	if err != nil {
 		return nil, fmt.Errorf("DID request object signature verification failed: %w", err)
@@ -75,8 +71,9 @@ func verifyExternalRequestJWT(_ context.Context, compact, outerClientID string) 
 	if verified["client_id"] != clientID {
 		return nil, errors.New("verified client_id mismatch")
 	}
-	if issuer, ok := verified["iss"].(string); ok && issuer != "" && issuer != clientID {
-		return nil, errors.New("request object issuer/client_id mismatch")
+	// OID4VP 1.0 section 5: iss is ignored by the wallet.
+	if err := shared.ValidateRequestObjectAudience(verified); err != nil {
+		return nil, err
 	}
 	return verified, nil
 }

@@ -20,7 +20,7 @@ const HeaderContextKey = "headers"
 
 func getRequestObject(request_uri string, outerClientID string, ctx context.Context) (*presentation.RequestObject, error) {
 	logger := common.GetEnvironment().GetLogger()
-	requestUrl, err := parsePercentEncodedUrl(request_uri, true)
+	requestUrl, err := shared.ValidateOutboundURL(request_uri, common.GetEnvironment().GetConfig(), true)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("failed to parse uri %s", request_uri), err)
 	}
@@ -63,14 +63,17 @@ func sendRequestWithRedirects(
 	ctx context.Context,
 	outerClientID string,
 ) (*presentation.RequestObject, error) {
-	client := shared.ExternalHTTPClient(common.GetEnvironment().GetConfig())
+	return fetchRequestObject(url, ctx, outerClientID, shared.ExternalHTTPClient(common.GetEnvironment().GetConfig()))
+}
+
+func fetchRequestObject(url *url.URL, ctx context.Context, outerClientID string, client *http.Client) (*presentation.RequestObject, error) {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url.String(), nil)
 	if err != nil {
 		return nil, errors.Join(errors.New("could not create request"), err)
 	}
 
-	req.Header.Set("Accept", "application/jwt")
+	req.Header.Set("Accept", shared.RequestObjectMediaType)
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -107,7 +110,7 @@ func GetHttpClient() *http.Client { return shared.SecureHTTPClient() }
 func handleSuccessfulResponse(resp *http.Response, outerClientID string) (*presentation.RequestObject, error) {
 	var object = presentation.RequestObject{}
 	cT, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if err != nil || cT != "application/oauth-authz-req+jwt" {
+	if err != nil || cT != shared.RequestObjectMediaType {
 		return nil, fmt.Errorf("unsupported response Content-Type `%s`, expected `application/oauth-authz-req+jwt`", resp.Header.Get("Content-Type"))
 	}
 	defer resp.Body.Close()
